@@ -1,6 +1,38 @@
 # Radar de Partidos
 
-App en React + TypeScript + Tailwind para analizar partidos de fútbol: buscador de equipos, siguiente partido, cara a cara, últimos partidos y modelo de probabilidades (Poisson). Puede usar datos en vivo de la API v3 de Sportmonks.
+App web (React + TypeScript + Tailwind) para analizar el próximo partido de un equipo de fútbol con datos reales.
+
+Publicada en GitHub Pages: https://herbertsolano.github.io/APUESTAS/
+
+## Qué hace
+
+- Busca un equipo de 14 ligas (Premier, LaLiga, Bundesliga, Serie A, Ligue 1, Portugal, Holanda, Escocia, Turquía, Argentina, Brasil, Liga MX, MLS y Costa Rica) o de Champions / Europa League.
+- Muestra sus próximos partidos, con fecha en tu hora local y estadio.
+- **Previa:** probabilidades 1X2, marcadores más probables, más de 1.5 / 2.5 / 3.5 goles, ambos marcan, remates, córners y tarjetas.
+- **Cuotas vs modelo:** cuotas reales de la casa de apuestas (vía ESPN) frente a la probabilidad del modelo, con la cuota justa y aviso de "posible valor".
+- **Cara a cara:** estadísticas comparadas y enfrentamientos directos reales.
+- **Últimos partidos:** resultados con remates, córners, tarjetas y posesión.
+- Simular otro rival, invertir local/visita y ajustar a mano las entradas del modelo.
+
+## Datos
+
+Todo sale de la API pública de ESPN (gratis, sin token, no oficial; puede cambiar sin aviso). ESPN no publica el árbitro designado, y en algunas ligas (p. ej. Costa Rica) no hay estadísticas por partido: la app lo indica con "—" o "sin datos".
+
+## Modelo
+
+Poisson con fuerzas de ataque y defensa relativas a la media de goles de cada liga, en su condición de local o visitante, con suavizado para muestras pequeñas y un ajuste por nivel de liga en cruces internacionales. Córners, remates y tarjetas usan medias reales de los últimos partidos. No conoce lesiones ni alineaciones: es una referencia, no una garantía.
+
+## Código
+
+```
+app/index.html          página de entrada
+app/src/App.tsx         estado y pantalla principal
+app/src/lib/espn.ts     acceso a ESPN y cachés
+app/src/lib/stats.ts    perfil estadístico de cada equipo
+app/src/lib/model.ts    modelo de Poisson
+app/src/lib/names.ts    búsqueda de equipos por nombre
+app/src/components/     secciones de la interfaz
+```
 
 ## Uso
 
@@ -10,16 +42,4 @@ npm run dev      # servidor de desarrollo
 npm run build    # compila a index.html + assets/ en la raíz (lo que sirve GitHub Pages)
 ```
 
-## Datos reales
-
-- **ESPN (principal, gratis, sin token):** calendario y resultados reales de Premier League, LaLiga, Bundesliga, Serie A, Ligue 1, Primeira Liga, Eredivisie, Scottish Premiership, Süper Lig, Liga Argentina, Brasileirão, Liga MX, MLS, Primera División de Costa Rica, Champions League y Europa League. La app consulta la API pública de ESPN directamente desde el navegador.
-- **Sportmonks (opcional):** si ESPN no tiene el equipo y hay un token en Configuración, se usa Sportmonks.
-- Si no hay datos reales, la app lo avisa y muestra la base de ejemplo incluida.
-
-Con datos reales, goles a favor/en contra, balance y forma son reales. Remates, córners, faltas, tarjetas y árbitros siguen siendo estimaciones.
-
-## API de Sportmonks
-
-El código fuente está en `app/`. Después de cambiarlo, ejecuta `npm run build` y sube también `index.html` y `assets/`.
-
-El token se introduce en **Configuración** dentro de la app y se guarda solo en el navegador. No subas tu token al repositorio. Si el navegador bloquea las peticiones por CORS, la app incluye un ejemplo de proxy serverless que lee el token de la variable de entorno `SPORTMONKS_API_TOKEN`.
+Después de cambiar el código, ejecuta `npm run build` y sube también `index.html` y `assets/` (o deja que el flujo de GitHub Actions lo publique).
