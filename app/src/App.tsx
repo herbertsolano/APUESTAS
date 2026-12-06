@@ -1242,6 +1242,27 @@ const INITIAL_TEAMS_DB = {
  * Convierte textos de fecha como "Sáb 05/12/2026 · 06:30" o "2026-12-05 · 06:30"
  * en una marca de tiempo real (Date) para saber si el partido ya se jugó.
  */
+function sportmonksFixtureDate(fx) {
+  if (fx?.starting_at_timestamp) return new Date(fx.starting_at_timestamp * 1000);
+  if (fx?.starting_at) return new Date(fx.starting_at.replace(' ', 'T') + 'Z');
+  return null;
+}
+
+function normalizeTeamName(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(fc|cf|ac|as|sc|ssc|afc|cd|rc|ud|sd|ogc|club|de|cp)\b/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function teamNamesMatch(a, b) {
+  const na = normalizeTeamName(a);
+  const nb = normalizeTeamName(b);
+  return !!na && !!nb && (na === nb || na.includes(nb) || nb.includes(na));
+}
+
 function parseMatchDateToDateObj(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return null;
 
@@ -1289,6 +1310,21 @@ function formatMatchDateES(dateObj, hourStr = '14:00') {
 function buildUpcomingSchedule(teamName, teamsDb, completedMatchKeys = []) {
   const teamInfo = teamsDb[teamName];
   if (!teamInfo) return [];
+
+  // Partidos reales descargados de Sportmonks: no se mezclan con partidos inventados
+  if (Array.isArray(teamInfo.liveFixtures) && teamInfo.liveFixtures.length > 0) {
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    const live = teamInfo.liveFixtures.filter(
+      (fx) =>
+        !completedMatchKeys.includes(fx.matchKey) && (!fx.kickoffTs || fx.kickoffTs >= cutoff)
+    );
+    if (live.length > 0) {
+      return live.slice(0, 5).map((item, idx) => ({
+        ...item,
+        stepLabel: idx === 0 ? 'Próx. #1' : `Sig. #${idx + 1}`
+      }));
+    }
+  }
 
   const first = teamInfo.nextMatch;
   const rawSchedule = [
@@ -1358,7 +1394,7 @@ function buildUpcomingSchedule(teamName, teamsDb, completedMatchKeys = []) {
         : rivalInfo?.nextMatch?.isHome
         ? rivalInfo.nextMatch.stadium
         : `Estadio de ${rivalName}`,
-      competition: `${teamInfo.league} · Jornada Oficial`,
+      competition: `${teamInfo.league} · Partido de ejemplo`,
       refId,
       note: isHome
         ? `${teamName} juega en casa ante ${rivalName}.`
@@ -1445,7 +1481,7 @@ function createCustomTeamProfile(teamName, teamsDb) {
       isHome,
       date: formattedDate,
       stadium: isHome ? `Estadio de ${clean}` : `Estadio de ${opponent}`,
-      competition: 'Competición Oficial · Próxima Fecha',
+      competition: 'Partido de ejemplo',
       refId: 'marciniak',
       note: isHome
         ? `${clean} actúa como local frente a ${opponent}.`
@@ -1916,7 +1952,21 @@ function ComparisonStatRow({
 // ============================================================================
 export default function App() {
   // Configuración API Sportmonks v3
-  const [apiToken, setApiToken] = useState(DEFAULT_SPORTMONKS_TOKEN);
+  const [apiToken, setApiToken] = useState(() => {
+    try {
+      return localStorage.getItem('previa90_sportmonks_token') || DEFAULT_SPORTMONKS_TOKEN;
+    } catch {
+      return DEFAULT_SPORTMONKS_TOKEN;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('previa90_sportmonks_token', apiToken.trim());
+    } catch {
+      // Ignorar errores de almacenamiento privado
+    }
+  }, [apiToken]);
   const [proxyPrefix, setProxyPrefix] = useState('');
   const [autoCorsProxy, setAutoCorsProxy] = useState(true);
   const [activeRouteLabel, setActiveRouteLabel] = useState('Auto-Proxy CORS');
@@ -1992,8 +2042,8 @@ export default function App() {
 
   // Estado de conexión API
   const [syncStatus, setSyncStatus] = useState({
-    source: 'ready', // 'live' | 'ready'
-    lastSync: 'Motor Estadístico Local Activo · Calendario Oficial',
+    source: 'ready', // 'live' | 'ready' | 'sample' | 'error'
+    lastSync: 'Datos de ejemplo (sin conectar a Sportmonks)',
     errorDetail: null
   });
 
@@ -2115,28 +2165,55 @@ export default function App() {
   const syncTeamFromSportmonks = useCallback(
     async (teamId, teamName) => {
       if (!teamName) return;
+      if (!apiToken.trim()) {
+        setSyncStatus({
+          source: 'sample',
+          lastSync: 'Sin token de Sportmonks · datos de ejemplo',
+          errorDetail: null
+        });
+        setSearchFeedback({
+          type: 'warn',
+          text: 'No hay token de Sportmonks. Los partidos y estadísticas que ves son de ejemplo, no reales. Pega tu token en Configuración y pulsa "Actualizar a Hoy".'
+        });
+        return;
+      }
       setSyncingTeam(true);
 
       try {
         const now = new Date();
-        const todayIso = now.toISOString().slice(0, 10);
-        const pastStart = new Date(now.getTime() - 120 * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .slice(0, 10);
-        const futureEnd = new Date(now.getTime() + 75 * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .slice(0, 10);
+        const isoDay = (d) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const todayIso = isoDay(now);
+        const pastStart = isoDay(new Date(now.getTime() - 120 * 24 * 60 * 60 * 1000));
+        const futureEnd = isoDay(new Date(now.getTime() + 75 * 24 * 60 * 60 * 1000));
 
-        let resolvedId = teamId;
+        // Verificar que el ID guardado corresponde realmente a este equipo
+        let resolvedId = null;
+        let remoteName = null;
+        if (teamId) {
+          try {
+            const byId = await fetchSportmonksJson(`/teams/${teamId}`);
+            if (byId.json?.data && teamNamesMatch(byId.json.data.name, teamName)) {
+              resolvedId = byId.json.data.id;
+              remoteName = byId.json.data.name;
+            }
+          } catch (err) {
+            if (err && err.isApiResponse && !/not found|no result/i.test(err.message)) throw err;
+          }
+        }
         if (!resolvedId) {
           const searchRes = await fetchSportmonksJson(
             `/teams/search/${encodeURIComponent(teamName)}`
           );
-          const firstFound = Array.isArray(searchRes.json?.data) ? searchRes.json.data[0] : null;
-          if (firstFound?.id) resolvedId = firstFound.id;
+          const found = Array.isArray(searchRes.json?.data) ? searchRes.json.data : [];
+          const best = found.find((t) => teamNamesMatch(t.name, teamName)) || found[0];
+          if (best?.id) {
+            resolvedId = best.id;
+            remoteName = best.name;
+          }
         }
 
-        if (!resolvedId) throw new Error('Sin ID remoto');
+        if (!resolvedId) throw new Error(`Sportmonks no encontró ningún equipo llamado "${teamName}".`);
 
         const pastPromise = fetchSportmonksJson(
           `/fixtures/between/${pastStart}/${todayIso}/${resolvedId}`,
@@ -2144,7 +2221,7 @@ export default function App() {
         );
         const futurePromise = fetchSportmonksJson(
           `/fixtures/between/${todayIso}/${futureEnd}/${resolvedId}`,
-          { include: 'participants;league;venue;referees.referee' }
+          { include: 'participants;league;venue' }
         );
 
         const [{ json: pastJson, routeUsed }, { json: futureJson }] = await Promise.all([
@@ -2156,45 +2233,72 @@ export default function App() {
         const updatedTeam = computeStatsFromFinishedFixtures(
           pastJson.data || [],
           resolvedId,
-          existing
+          { ...existing, id: resolvedId }
         );
 
-        // Filtrar solo partidos reales que aún no han finalizado (state_id === 1) y cuya fecha es >= hoy
+        // Partidos reales que aún no se han jugado, ordenados por fecha
+        const cutoff = Date.now() - 2 * 3600 * 1000;
         const upcomingList = Array.isArray(futureJson.data)
           ? futureJson.data
-              .filter(
-                (fx) =>
-                  (fx.state_id === 1 || !fx.state_id) &&
-                  (!fx.starting_at || new Date(fx.starting_at).getTime() >= Date.now() - 2 * 3600 * 1000)
+              .filter((fx) => {
+                const d = sportmonksFixtureDate(fx);
+                return (fx.state_id === 1 || !fx.state_id) && (!d || d.getTime() >= cutoff);
+              })
+              .sort(
+                (a, b) =>
+                  (sportmonksFixtureDate(a)?.getTime() || 0) - (sportmonksFixtureDate(b)?.getTime() || 0)
               )
-              .sort((a, b) => new Date(a.starting_at).getTime() - new Date(b.starting_at).getTime())
           : [];
 
-        if (upcomingList.length > 0) {
-          const nextFx = upcomingList[0];
-          const parts = nextFx.participants || [];
+        const liveFixtures = [];
+        upcomingList.slice(0, 5).forEach((fx) => {
+          const parts = fx.participants || [];
           const me = parts.find((p) => p.id === resolvedId);
           const riv = parts.find((p) => p.id !== resolvedId);
-          if (me && riv) {
-            const isHome = me?.meta?.location === 'home';
-            const rivName = riv.name || 'Rival';
-            updatedTeam.nextMatch = {
-              opponent: rivName,
-              isHome,
-              date: nextFx.starting_at
-                ? nextFx.starting_at.slice(0, 16).replace('T', ' · ')
-                : 'Próxima fecha',
-              stadium:
-                nextFx.venue?.name ||
-                (isHome ? `Estadio de ${teamName}` : `Estadio de ${rivName}`),
-              competition: nextFx.league?.name || updatedTeam.league,
-              refId: 'marciniak',
-              note: `Siguiente partido oficial en vivo (${isHome ? 'Local' : 'Visitante'}).`
-            };
-          }
-        }
+          if (!me || !riv) return;
+          const isHome = me?.meta?.location === 'home';
+          const rivName = riv.name || 'Rival';
+          const kickoff = sportmonksFixtureDate(fx);
+          const date = kickoff
+            ? formatMatchDateES(
+                kickoff,
+                `${String(kickoff.getHours()).padStart(2, '0')}:${String(kickoff.getMinutes()).padStart(2, '0')}`
+              )
+            : 'Fecha por confirmar';
+          liveFixtures.push({
+            matchKey: `${teamName}|${rivName}|${fx.id}`,
+            fixtureId: fx.id,
+            kickoffTs: kickoff ? kickoff.getTime() : null,
+            opponent: rivName,
+            opponentId: riv.id,
+            isHome,
+            date,
+            stadium: fx.venue?.name || (isHome ? `Estadio de ${teamName}` : `Estadio de ${rivName}`),
+            competition: fx.league?.name || updatedTeam.league,
+            refId: 'marciniak',
+            isLive: true,
+            note: `Partido oficial confirmado por Sportmonks (${isHome ? 'Local' : 'Visitante'}).`
+          });
+        });
 
-        setTeamsDb((prev) => ({ ...prev, [teamName]: updatedTeam }));
+        updatedTeam.liveFixtures = liveFixtures;
+        updatedTeam.liveSyncedAt = Date.now();
+        if (liveFixtures.length > 0) updatedTeam.nextMatch = liveFixtures[0];
+
+        setTeamsDb((prev) => {
+          const next = { ...prev, [teamName]: updatedTeam };
+          // Los rivales reales que no estén en la base se añaden (con estadísticas estimadas)
+          liveFixtures.forEach((fx) => {
+            if (!next[fx.opponent]) {
+              next[fx.opponent] = {
+                ...createCustomTeamProfile(fx.opponent, next),
+                id: fx.opponentId,
+                estimatedStats: true
+              };
+            }
+          });
+          return next;
+        });
         setMatchStepIndex(0);
         setOverrideMatch(null);
 
@@ -2204,31 +2308,38 @@ export default function App() {
         });
         setSyncStatus({
           source: 'live',
-          lastSync: `${nowStr} · ${teamName} (${routeUsed})`,
+          lastSync: `${nowStr} · ${remoteName || teamName} (${routeUsed})`,
           errorDetail: null
         });
-        setSearchFeedback({
-          type: 'ok',
-          text: `Calendario actualizado a hoy (${todayIso}): siguiente rival de ${teamName} es ${updatedTeam.nextMatch.opponent} (${
-            updatedTeam.nextMatch.isHome ? 'LOCAL' : 'VISITANTE'
-          }).`
-        });
-      } catch (_) {
-        const todayFormatted = new Date().toLocaleDateString('es-ES');
+        setSearchFeedback(
+          liveFixtures.length > 0
+            ? {
+                type: 'ok',
+                text: `Datos reales de Sportmonks: siguiente partido de ${remoteName || teamName} vs ${
+                  liveFixtures[0].opponent
+                } (${liveFixtures[0].isHome ? 'LOCAL' : 'VISITANTE'}) · ${liveFixtures[0].date}.`
+              }
+            : {
+                type: 'warn',
+                text: `Sportmonks no devolvió partidos próximos para ${remoteName || teamName} en los próximos 75 días. Puede que tu plan no incluya su liga.`
+              }
+        );
+      } catch (err) {
+        const detail = err?.message || 'Error desconocido';
         setSyncStatus({
-          source: 'ready',
-          lastSync: `Fecha real (${todayFormatted}) · Calendario vigente activo`,
-          errorDetail: null
+          source: 'error',
+          lastSync: 'Error al conectar con Sportmonks · datos de ejemplo',
+          errorDetail: detail
         });
         setSearchFeedback({
-          type: 'ok',
-          text: `Calendario sincronizado con la fecha real de hoy (${todayFormatted}) para ${teamName}.`
+          type: 'warn',
+          text: `No se pudieron cargar datos reales para ${teamName}: ${detail}. Lo que ves son datos de ejemplo.`
         });
       } finally {
         setSyncingTeam(false);
       }
     },
-    [fetchSportmonksJson, teamsDb]
+    [fetchSportmonksJson, teamsDb, apiToken]
   );
 
   // Buscar o cargar cualquier club al enviar el formulario (cero errores HTTP 401)
@@ -2252,16 +2363,32 @@ export default function App() {
     setLastAdvanceSummary(null);
     setSearchQuery('');
     setApiSearchResults([]);
-    setSearchFeedback({
-      type: 'ok',
-      text: `Equipo "${q}" cargado (${
-        newProfile.nextMatch.isHome ? 'LOCAL' : 'VISITANTE'
-      } vs ${newProfile.nextMatch.opponent}). Sincronizando calendario oficial...`
-    });
-    syncTeamFromSportmonks(null, q);
+    // La descarga de sus partidos reales la lanza el efecto de cambio de equipo
+    setSearchFeedback(
+      apiToken.trim()
+        ? { type: 'ok', text: `Equipo "${q}" añadido. Buscando sus partidos reales en Sportmonks...` }
+        : {
+            type: 'warn',
+            text: `Equipo "${q}" añadido con datos de ejemplo (no reales). Pega tu token de Sportmonks en Configuración para ver sus partidos reales.`
+          }
+    );
   };
+  // Al elegir un equipo, si hay token, descargar automáticamente sus partidos reales
+  // (como máximo una vez cada 6 horas por equipo).
+  const syncRef = React.useRef(syncTeamFromSportmonks);
+  syncRef.current = syncTeamFromSportmonks;
+  useEffect(() => {
+    const info = teamsDb[searchedTeam];
+    const fresh = info?.liveSyncedAt && Date.now() - info.liveSyncedAt < 6 * 60 * 60 * 1000;
+    if (apiToken.trim() && !fresh) {
+      syncRef.current(info?.id || null, searchedTeam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchedTeam]);
+
   // Resolver datos del equipo buscado y su secuencia de próximos partidos vigentes según la fecha real
   const activeTeamInfo = teamsDb[searchedTeam] || teamsDb['Liverpool'];
+  const isLiveData = Array.isArray(activeTeamInfo.liveFixtures) && activeTeamInfo.liveFixtures.length > 0;
 
   const upcomingQueue = useMemo(
     () => buildUpcomingSchedule(searchedTeam, teamsDb, completedMatchKeys),
@@ -2527,15 +2654,13 @@ export default function App() {
                   </h1>
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                      syncStatus.source === 'live'
+                      isLiveData
                         ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                        : 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
                     }`}
                   >
                     <Radio className="w-3 h-3 animate-pulse" />
-                    {syncStatus.source === 'live'
-                      ? 'SPORTMONKS LIVE'
-                      : `${Object.keys(teamsDb).length} CLUBES · MOTOR POISSON`}
+                    {isLiveData ? 'DATOS REALES · SPORTMONKS' : 'DATOS DE EJEMPLO · NO REALES'}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400">
@@ -2673,6 +2798,20 @@ export default function App() {
         {/* =================================================================== */}
         {/* BUSCADOR UNIVERSAL DE EQUIPOS (PROTAGONISTA PRINCIPAL)              */}
         {/* =================================================================== */}
+        {!isLiveData && (
+          <div className="bg-amber-500/10 border border-amber-500/50 rounded-2xl p-4 text-sm text-amber-100 space-y-1">
+            <p className="font-black text-amber-300">
+              Atención: los partidos y estadísticas de {searchedTeam} son de ejemplo, no reales.
+            </p>
+            <p className="text-xs text-amber-100/90">
+              La app trae una base de datos inventada para poder funcionar sin conexión. Para ver los partidos
+              reales, pega tu token de Sportmonks en <strong>Configuración</strong> y pulsa{' '}
+              <strong>Actualizar a Hoy</strong>.
+              {syncStatus.errorDetail ? ` Último error: ${syncStatus.errorDetail}` : ''}
+            </p>
+          </div>
+        )}
+
         <section className="bg-gradient-to-br from-slate-900 via-[#0B1424] to-slate-900 border border-sky-500/40 rounded-3xl p-5 shadow-2xl space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1">
