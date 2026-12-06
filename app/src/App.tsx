@@ -222,7 +222,7 @@ const ESPN_NAME_ALIASES = {
   'Brighton': 'Brighton & Hove Albion'
 };
 
-const ESPN_INDEX_KEY = 'previa90_espn_index_v1';
+const ESPN_INDEX_KEY = 'radar_espn_index_v1';
 
 const ESPN_STANDINGS_URL = 'https://site.api.espn.com/apis/v2/sports/soccer';
 
@@ -1910,86 +1910,14 @@ function computeStatsFromFinishedFixtures(fixtures, targetTeamId, baseObj) {
  * Genera un historial reciente coherente para cualquier club de la base local
  * si aún no se ha descargado su log individual en vivo desde Sportmonks.
  */
-function buildSyntheticRecentLog(teamName, teamInfo) {
-  const customEntries = Array.isArray(teamInfo.recentForm) ? teamInfo.recentForm : [];
-  if (customEntries.length >= 5) {
-    return customEntries;
+function buildRecentLog(teamName, teamInfo) {
+  // Solo se muestran resultados reales descargados (ESPN o Sportmonks); nunca inventados
+  if (teamInfo?.liveSyncedAt || teamInfo?.resultsSyncedAt) {
+    return Array.isArray(teamInfo.recentForm) ? teamInfo.recentForm : [];
   }
-  const h = teamInfo.home;
-  const a = teamInfo.away;
-  const rivalPool = Object.keys(INITIAL_TEAMS_DB).filter(
-    (k) => k !== teamName && INITIAL_TEAMS_DB[k].league === teamInfo.league
-  );
-  const r1 = rivalPool[0] || 'Rival Liga 1';
-  const r2 = rivalPool[1] || 'Rival Liga 2';
-  const r3 = rivalPool[2] || 'Rival Liga 3';
-  const r4 = rivalPool[3] || 'Rival Liga 4';
-  const r5 = rivalPool[4] || 'Rival Liga 5';
-
-  const gH1 = Math.max(0, Math.round(h.gf));
-  const cH1 = Math.max(0, Math.round(h.ga * 0.7));
-  const gA1 = Math.max(0, Math.round(a.gf));
-  const cA1 = Math.max(0, Math.round(a.ga * 0.8));
-
-  const baselineLog = [
-    {
-      date: '29/11/2026',
-      opponent: r1,
-      isHome: true,
-      score: `${gH1} - ${cH1}`,
-      outcome: gH1 > cH1 ? 'G' : gH1 === cH1 ? 'E' : 'P',
-      shots: `${Math.round(h.shotsFor)}`,
-      corners: `${Math.round(h.cornersFor)}`,
-      xg: h.xgFor
-    },
-    {
-      date: '22/11/2026',
-      opponent: r2,
-      isHome: false,
-      score: `${cA1} - ${gA1}`,
-      outcome: gA1 > cA1 ? 'G' : gA1 === cA1 ? 'E' : 'P',
-      shots: `${Math.round(a.shotsFor)}`,
-      corners: `${Math.round(a.cornersFor)}`,
-      xg: a.xgFor
-    },
-    {
-      date: '08/11/2026',
-      opponent: r3,
-      isHome: true,
-      score: `${Math.max(1, gH1)} - ${Math.max(0, Math.round(h.ga))}`,
-      outcome: Math.max(1, gH1) > Math.round(h.ga) ? 'G' : Math.max(1, gH1) === Math.round(h.ga) ? 'E' : 'P',
-      shots: `${Math.round(h.shotsFor - 1)}`,
-      corners: `${Math.round(h.cornersFor + 1)}`,
-      xg: Number((h.xgFor * 0.95).toFixed(2))
-    },
-    {
-      date: '01/11/2026',
-      opponent: r4,
-      isHome: false,
-      score: `${Math.round(a.ga)} - ${Math.max(1, gA1)}`,
-      outcome: Math.max(1, gA1) > Math.round(a.ga) ? 'G' : Math.max(1, gA1) === Math.round(a.ga) ? 'E' : 'P',
-      shots: `${Math.round(a.shotsFor + 1)}`,
-      corners: `${Math.round(a.cornersFor)}`,
-      xg: Number((a.xgFor * 1.05).toFixed(2))
-    },
-    {
-      date: '25/10/2026',
-      opponent: r5,
-      isHome: true,
-      score: `${gH1 + 1} - ${cH1}`,
-      outcome: 'G',
-      shots: `${Math.round(h.shotsFor + 2)}`,
-      corners: `${Math.round(h.cornersFor + 1)}`,
-      xg: Number((h.xgFor * 1.1).toFixed(2))
-    }
-  ];
-
-  return [...customEntries, ...baselineLog].slice(0, 7);
+  return [];
 }
 
-// ============================================================================
-// 5. MOTOR MATEMÁTICO DE POISSON (ESTILO PREVIA 90)
-// ============================================================================
 function factorial(n) {
   if (n <= 1) return 1;
   let res = 1;
@@ -2010,7 +1938,7 @@ function poissonAtLeast(threshold, lambda) {
   return Math.min(99, Math.max(1, Math.round((1 - cdfLess) * 100)));
 }
 
-function runPrevia90Model({
+function runMatchModel({
   lambdaHomeGoals,
   lambdaAwayGoals,
   homeShots,
@@ -2049,9 +1977,20 @@ function runPrevia90Model({
   }
 
   const total1X2 = probHomeWin + probDraw + probAwayWin || 1;
-  const pctHome = Math.round((probHomeWin / total1X2) * 100);
-  const pctDraw = Math.round((probDraw / total1X2) * 100);
-  const pctAway = Math.max(1, 100 - pctHome - pctDraw);
+  // Redondeo que siempre suma exactamente 100 (método del mayor resto)
+  const raw = [probHomeWin, probDraw, probAwayWin].map((v) => (v / total1X2) * 100);
+  const floors = raw.map(Math.floor);
+  let remaining = 100 - floors.reduce((a, b) => a + b, 0);
+  raw
+    .map((v, i) => ({ i, rest: v - floors[i] }))
+    .sort((a, b) => b.rest - a.rest)
+    .forEach(({ i }) => {
+      if (remaining > 0) {
+        floors[i] += 1;
+        remaining -= 1;
+      }
+    });
+  const [pctHome, pctDraw, pctAway] = floors;
 
   // 2. Remates y Tiros a Puerta
   const estTotalShots = Math.round(homeShots + awayShots);
@@ -2208,7 +2147,11 @@ export default function App() {
   // Configuración API Sportmonks v3
   const [apiToken, setApiToken] = useState(() => {
     try {
-      return localStorage.getItem('previa90_sportmonks_token') || DEFAULT_SPORTMONKS_TOKEN;
+      return (
+        localStorage.getItem('radar_sportmonks_token') ||
+        localStorage.getItem('previa90_sportmonks_token') ||
+        DEFAULT_SPORTMONKS_TOKEN
+      );
     } catch {
       return DEFAULT_SPORTMONKS_TOKEN;
     }
@@ -2216,7 +2159,8 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('previa90_sportmonks_token', apiToken.trim());
+      localStorage.setItem('radar_sportmonks_token', apiToken.trim());
+      localStorage.removeItem('previa90_sportmonks_token');
     } catch {
       // Ignorar errores de almacenamiento privado
     }
@@ -2231,7 +2175,7 @@ export default function App() {
   // Base de datos dinámica de clubes con persistencia en localStorage
   const [teamsDb, setTeamsDb] = useState(() => {
     try {
-      const saved = localStorage.getItem('previa90_teams_db_v2');
+      const saved = localStorage.getItem('radar_teams_db_v3');
       if (saved) {
         return { ...INITIAL_TEAMS_DB, ...JSON.parse(saved) };
       }
@@ -2244,7 +2188,7 @@ export default function App() {
   // Registro de partidos marcados como "Ya se jugó" para saltar directamente al siguiente
   const [completedMatchKeys, setCompletedMatchKeys] = useState(() => {
     try {
-      const saved = localStorage.getItem('previa90_completed_keys_v2');
+      const saved = localStorage.getItem('radar_completed_keys_v3');
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -2253,7 +2197,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('previa90_teams_db_v2', JSON.stringify(teamsDb));
+      localStorage.setItem('radar_teams_db_v3', JSON.stringify(teamsDb));
     } catch {
       // Ignorar si excede cuota
     }
@@ -2261,7 +2205,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('previa90_completed_keys_v2', JSON.stringify(completedMatchKeys));
+      localStorage.setItem('radar_completed_keys_v3', JSON.stringify(completedMatchKeys));
     } catch {
       // Ignorar si excede cuota
     }
@@ -2292,7 +2236,6 @@ export default function App() {
   const [customMode, setCustomMode] = useState(false);
 
   // Ajuste de ponderación (Temporada vs Forma Reciente)
-  const [recentFormWeight, setRecentFormWeight] = useState(30);
 
   // Estado de conexión API
   const [syncStatus, setSyncStatus] = useState({
@@ -2597,6 +2540,9 @@ export default function App() {
     [fetchSportmonksJson, teamsDb, apiToken]
   );
 
+  const completedRef = React.useRef(completedMatchKeys);
+  completedRef.current = completedMatchKeys;
+
   // Sincronizar calendario y resultados reales desde ESPN (gratis, sin token)
   const syncTeamFromEspn = useCallback(
     async (teamName) => {
@@ -2654,11 +2600,12 @@ export default function App() {
       updatedTeam.liveFixtures = liveFixtures;
       updatedTeam.liveSource = 'ESPN';
       updatedTeam.liveSyncedAt = Date.now();
-      if (liveFixtures.length > 0) updatedTeam.nextMatch = liveFixtures[0];
+      const pending = liveFixtures.filter((fx) => !completedRef.current.includes(fx.matchKey));
+      if (pending.length > 0) updatedTeam.nextMatch = pending[0];
 
       // Resultados reales también del rival del próximo partido, para que la previa use datos reales
       let opponentUpdate = null;
-      const first = liveFixtures[0];
+      const first = pending[0];
       if (first) {
         const espnOpp = index.find((t) => String(t.id) === String(first.opponentEspnId));
         if (espnOpp) {
@@ -2695,7 +2642,11 @@ export default function App() {
           }
         });
         if (opponentUpdate && first) {
-          next[first.opponent] = { ...opponentUpdate, nextMatch: next[first.opponent]?.nextMatch || opponentUpdate.nextMatch };
+          next[first.opponent] = {
+            ...opponentUpdate,
+            resultsSyncedAt: Date.now(),
+            nextMatch: next[first.opponent]?.nextMatch || opponentUpdate.nextMatch
+          };
         }
         return next;
       });
@@ -2705,12 +2656,12 @@ export default function App() {
       const nowStr = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
       setSyncStatus({ source: 'live', lastSync: `${nowStr} · ${espnTeam.name} (ESPN)`, errorDetail: null });
       setSearchFeedback(
-        liveFixtures.length > 0
+        pending.length > 0
           ? {
               type: 'ok',
-              text: `Datos reales (ESPN): siguiente partido de ${teamName} vs ${liveFixtures[0].opponent} (${
-                liveFixtures[0].isHome ? 'LOCAL' : 'VISITANTE'
-              }) · ${liveFixtures[0].date} · ${liveFixtures[0].competition}.`
+              text: `Datos reales (ESPN): siguiente partido de ${teamName} vs ${pending[0].opponent} (${
+                pending[0].isHome ? 'LOCAL' : 'VISITANTE'
+              }) · ${pending[0].date} · ${pending[0].competition}.`
             }
           : {
               type: 'warn',
@@ -2847,6 +2798,35 @@ export default function App() {
   const homeTeamInfo = teamsDb[nextFixture.home] || teamsDb['Liverpool'];
   const awayTeamInfo = teamsDb[nextFixture.away] || teamsDb['Everton'];
 
+  const opponentSyncing = React.useRef(new Set());
+  useEffect(() => {
+    const name = nextFixture.opponentName;
+    const info = teamsDb[name];
+    if (!info || info.liveSyncedAt || opponentSyncing.current.has(name)) return;
+    if (info.resultsSyncedAt && Date.now() - info.resultsSyncedAt < 6 * 60 * 60 * 1000) return;
+    opponentSyncing.current.add(name);
+    (async () => {
+      try {
+        const index = await loadEspnIndex();
+        const espnTeam = findEspnTeam(index, name, info.league);
+        if (!espnTeam) return;
+        const data = await fetchEspnTeamData(espnTeam);
+        setTeamsDb((prev) => ({
+          ...prev,
+          [name]: {
+            ...applyEspnResultsToTeam({ ...prev[name], espnId: espnTeam.id }, data.results),
+            resultsSyncedAt: Date.now()
+          }
+        }));
+      } catch {
+        // Sin conexión: el rival se queda sin historial real
+      } finally {
+        opponentSyncing.current.delete(name);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nextFixture.opponentName]);
+
   // Parámetros editables para el modelo de Poisson
   const [params, setParams] = useState({
     lambdaHomeGoals: 2.0,
@@ -2868,15 +2848,8 @@ export default function App() {
     const hStats = homeTeamInfo.home;
     const aStats = awayTeamInfo.away;
 
-    // Ajuste ligero por peso de forma reciente (0% a 100%)
-    const formBoost = 1 + (recentFormWeight / 100) * 0.06;
-
-    const lambdaH = Number(
-      (((hStats.xgFor + aStats.xgAgainst) / 2) * formBoost).toFixed(2)
-    );
-    const lambdaA = Number(
-      (((aStats.xgFor + hStats.xgAgainst) / 2) * formBoost).toFixed(2)
-    );
+    const lambdaH = Number(((hStats.xgFor + aStats.xgAgainst) / 2).toFixed(2));
+    const lambdaA = Number(((aStats.xgFor + hStats.xgAgainst) / 2).toFixed(2));
 
     setParams({
       lambdaHomeGoals: lambdaH,
@@ -2897,10 +2870,20 @@ export default function App() {
     // Sincronizar marcador sugerido con la proyección matemática del partido
     setSimHomeGoals(Math.max(0, Math.round(lambdaH)));
     setSimAwayGoals(Math.max(0, Math.round(lambdaA)));
-  }, [homeTeamInfo, awayTeamInfo, nextFixture.refId, recentFormWeight]);
+  }, [homeTeamInfo, awayTeamInfo, nextFixture.refId]);
 
   // Marcar que el partido actual ya se jugó en la vida real, actualizar medias y mostrar el siguiente directamente
   const handleAdvanceToNextMatch = () => {
+    // Con datos reales no se simula el marcador: se marca como jugado y se descarga el resultado real
+    if (isLiveData) {
+      setCompletedMatchKeys((prev) => Array.from(new Set([...prev, nextFixture.matchKey])));
+      setOverrideMatch(null);
+      setMatchStepIndex(0);
+      setLastAdvanceSummary(null);
+      setSearchFeedback({ type: 'ok', text: 'Partido marcado como jugado. Actualizando resultados reales...' });
+      syncTeam(searchedTeam);
+      return;
+    }
     const hGoals = Math.max(0, Math.min(12, Number(simHomeGoals) || 0));
     const aGoals = Math.max(0, Math.min(12, Number(simAwayGoals) || 0));
     const isSearchedHome = nextFixture.isSearchedTeamHome;
@@ -2970,11 +2953,12 @@ export default function App() {
     setOverrideMatch(null);
     setLastAdvanceSummary(null);
     try {
-      localStorage.removeItem('previa90_teams_db_v2');
-      localStorage.removeItem('previa90_completed_keys_v2');
+      localStorage.removeItem('radar_teams_db_v3');
+      localStorage.removeItem('radar_completed_keys_v3');
     } catch {
       // Ignorar
     }
+    syncTeam(searchedTeam);
   };
 
   const activeReferee = useMemo(
@@ -2984,7 +2968,7 @@ export default function App() {
 
   const model = useMemo(
     () =>
-      runPrevia90Model({
+      runMatchModel({
         ...params,
         referee: activeReferee
       }),
@@ -3046,12 +3030,12 @@ export default function App() {
 
   // Historiales recientes para la pestaña 3
   const searchedTeamHistory = useMemo(
-    () => buildSyntheticRecentLog(searchedTeam, activeTeamInfo),
+    () => buildRecentLog(searchedTeam, activeTeamInfo),
     [searchedTeam, activeTeamInfo]
   );
   const opponentHistory = useMemo(
     () =>
-      buildSyntheticRecentLog(
+      buildRecentLog(
         nextFixture.opponentName,
         teamsDb[nextFixture.opponentName] || awayTeamInfo
       ),
@@ -3069,12 +3053,12 @@ export default function App() {
             {/* Identidad */}
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-slate-950 font-black text-sm flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                P90
+                RP
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-base sm:text-lg font-black tracking-tight text-white">
-                    Previa 90 · <span className="text-emerald-400">Buscador Universal de Equipos</span>
+                    Radar de Partidos · <span className="text-emerald-400">Buscador de Equipos</span>
                   </h1>
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
@@ -3092,7 +3076,7 @@ export default function App() {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Busca cualquier equipo del mundo · Detección automática de su siguiente partido (Local o Visitante) · {syncStatus.lastSync}
+                  Partidos y resultados reales de 14 ligas, Champions y Europa League · {syncStatus.lastSync}
                 </p>
               </div>
             </div>
@@ -3151,6 +3135,10 @@ export default function App() {
                   />
                   Auto-Proxy CORS Integrado (Evita "Failed to fetch" al consultar desde navegador)
                 </label>
+                <span className="text-[11px] text-amber-300/90">
+                  Ojo: con el auto-proxy tu token de Sportmonks pasa por servidores públicos de terceros. Para más
+                  seguridad usa tu propio proxy (ver el código de ejemplo).
+                </span>
                 <span className="text-[11px] font-mono text-slate-400">
                   Ruta activa: <strong className="text-sky-300">{activeRouteLabel}</strong>
                 </span>
@@ -3637,7 +3625,7 @@ export default function App() {
 
                   {/* Árbitro */}
                   <div className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 space-y-2">
-                    <div className="font-bold text-slate-200">Árbitro Asignado</div>
+                    <div className="font-bold text-slate-200">Árbitro (elige uno; no se conoce el designado)</div>
                     <select
                       value={params.refId}
                       onChange={(e) => setParams({ ...params, refId: e.target.value })}
@@ -3854,19 +3842,19 @@ export default function App() {
             </section>
 
             {/* =============================================================== */}
-            {/* CABECERA DE SECCIÓN: PREVIA DEL PARTIDO · MODELO PREVIA 90      */}
+            {/* CABECERA DE SECCIÓN: PREVIA DEL PARTIDO */}
             {/* =============================================================== */}
             <div className="flex items-center justify-between pt-1">
               <h2 className="text-xs sm:text-sm font-black uppercase tracking-widest text-slate-300">
                 PREVIA DEL PARTIDO
               </h2>
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-900 text-slate-200 border border-slate-700/90">
-                Modelo Previa 90
+                Modelo Poisson
               </span>
             </div>
 
             {/* =============================================================== */}
-            {/* TARJETA 1: PROBABILIDAD DE RESULTADO (ESTILO PREVIA 90)         */}
+            {/* TARJETA 1: PROBABILIDAD DE RESULTADO         */}
             {/* =============================================================== */}
             <section className="bg-[#111827]/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
               <div className="flex items-center justify-between">
@@ -3905,7 +3893,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Barra Horizontal Segmentada idéntica al modelo Previa 90 */}
+              {/* Barra Horizontal Segmentada */}
               <div className="w-full h-3.5 rounded-full overflow-hidden flex bg-slate-950 gap-1">
                 <div
                   style={{ width: `${model.pctHome}%` }}
@@ -3970,11 +3958,12 @@ export default function App() {
             </section>
 
             {/* =============================================================== */}
-            {/* TARJETA 3: REMATES (ESTRUCTURA EXACTA PREVIA 90)                */}
+            {/* TARJETA 3: REMATES                */}
             {/* =============================================================== */}
             <section className="bg-[#111827]/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
-                REMATES
+                REMATES{' '}
+                <span className="normal-case font-semibold text-amber-300/90">· estimación, no datos reales</span>
               </h3>
 
               <div className="grid grid-cols-2 gap-4 py-1">
@@ -4015,11 +4004,12 @@ export default function App() {
             </section>
 
             {/* =============================================================== */}
-            {/* TARJETA 4: CÓRNERS (ESTRUCTURA EXACTA PREVIA 90)                */}
+            {/* TARJETA 4: CÓRNERS                */}
             {/* =============================================================== */}
             <section className="bg-[#111827]/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
-                CÓRNERS
+                CÓRNERS{' '}
+                <span className="normal-case font-semibold text-amber-300/90">· estimación, no datos reales</span>
               </h3>
 
               <div className="grid grid-cols-2 gap-4 py-1">
@@ -4061,11 +4051,12 @@ export default function App() {
             </section>
 
             {/* =============================================================== */}
-            {/* TARJETA 5: DISCIPLINA Y EL ÁRBITRO (ESTRUCTURA EXACTA PREVIA 90)*/}
+            {/* TARJETA 5: DISCIPLINA Y EL ÁRBITRO*/}
             {/* =============================================================== */}
             <section className="bg-[#111827]/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
-                DISCIPLINA Y EL ÁRBITRO
+                DISCIPLINA Y EL ÁRBITRO{' '}
+                <span className="normal-case font-semibold text-amber-300/90">· estimación, no datos reales</span>
               </h3>
 
               <div className="space-y-2.5 text-xs sm:text-sm">
@@ -4078,7 +4069,7 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-slate-400">Árbitro</span>
+                  <span className="text-slate-400">Árbitro (ejemplo, no confirmado)</span>
                   <span className="font-bold text-white text-right">
                     {activeReferee.name} · ≈ {activeReferee.avgYellows.toFixed(1)} amarillas/partido{' '}
                     <span className="text-slate-400 font-normal">
@@ -4246,6 +4237,11 @@ export default function App() {
               </div>
 
               <div className="space-y-2">
+                {searchedTeamHistory.length === 0 && (
+                  <div className="text-xs text-slate-400 bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                    Todavía no hay resultados reales para este equipo.
+                  </div>
+                )}
                 {searchedTeamHistory.map((m, idx) => (
                   <div
                     key={idx}
@@ -4308,6 +4304,11 @@ export default function App() {
               </div>
 
               <div className="space-y-2">
+                {opponentHistory.length === 0 && (
+                  <div className="text-xs text-slate-400 bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                    Todavía no hay resultados reales para este equipo.
+                  </div>
+                )}
                 {opponentHistory.map((m, idx) => (
                   <div
                     key={idx}

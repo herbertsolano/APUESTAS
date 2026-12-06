@@ -1,6 +1,6 @@
-# Previa 90 · Radar Universal de Equipos
+# Radar de Partidos
 
-App en React + TypeScript + Tailwind para previas de partidos de fútbol: buscador de equipos, siguiente partido, cara a cara, últimos partidos y modelo de probabilidades (Poisson). Puede usar datos en vivo de la API v3 de Sportmonks.
+App en React + TypeScript + Tailwind para analizar partidos de fútbol: buscador de equipos, siguiente partido, cara a cara, últimos partidos y modelo de probabilidades (Poisson). Puede usar datos en vivo de la API v3 de Sportmonks.
 
 ## Uso
 
