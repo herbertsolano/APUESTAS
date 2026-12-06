@@ -130,6 +130,8 @@ export function loadTeamIndex(force = false): Promise<Team[]> {
     const all = [...LEAGUES, ...CUPS];
     const responses = await Promise.allSettled(all.map((l) => getJson(`${STANDINGS}/${l.slug}/standings`)));
     const teams: Team[] = [];
+    // Goles y partidos por liga, para la media de goles por equipo y partido
+    const totals: Record<string, { goals: number; games: number }> = {};
     responses.forEach((r, i) => {
       if (r.status !== 'fulfilled') return;
       const comp = all[i];
@@ -138,6 +140,13 @@ export function loadTeamIndex(force = false): Promise<Team[]> {
       groups
         .flatMap((g: any) => g?.standings?.entries || [])
         .forEach((entry: any) => {
+          const gf = statValue(entry, 'pointsFor');
+          const gp = statValue(entry, 'gamesPlayed');
+          if (gf !== null && gp) {
+            totals[comp.slug] = totals[comp.slug] || { goals: 0, games: 0 };
+            totals[comp.slug].goals += gf;
+            totals[comp.slug].games += gp;
+          }
           const t = entry.team;
           if (!t?.id) return;
           const id = String(t.id);
@@ -167,23 +176,6 @@ export function loadTeamIndex(force = false): Promise<Team[]> {
           } else if (!isLeague && !team.cups.includes(comp.slug)) {
             team.cups.push(comp.slug);
           }
-        });
-    });
-    // Media de goles por equipo y partido de cada liga (a partir de la clasificación)
-    const totals: Record<string, { goals: number; games: number }> = {};
-    responses.forEach((r, i) => {
-      if (r.status !== 'fulfilled') return;
-      const slug = all[i].slug;
-      const groups = r.value?.children?.length ? r.value.children : [r.value];
-      groups
-        .flatMap((g: any) => g?.standings?.entries || [])
-        .forEach((entry: any) => {
-          const gf = statValue(entry, 'pointsFor');
-          const gp = statValue(entry, 'gamesPlayed');
-          if (gf === null || !gp) return;
-          totals[slug] = totals[slug] || { goals: 0, games: 0 };
-          totals[slug].goals += gf;
-          totals[slug].games += gp;
         });
     });
     teams.forEach((t) => {

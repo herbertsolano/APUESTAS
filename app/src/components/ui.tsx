@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Team } from '../lib/espn';
+import type { Outcome } from '../lib/stats';
 
 export function Card({
   title,
@@ -127,19 +128,27 @@ export function StatRow({
   );
 }
 
-export function FormDots({ form }: { form: ('G' | 'E' | 'P')[] }) {
+const OUTCOME_COLORS: Record<Outcome, string> = {
+  G: 'bg-emerald-500 text-slate-950',
+  E: 'bg-amber-400 text-slate-950',
+  P: 'bg-rose-500 text-white'
+};
+
+export function OutcomeDot({ o, size = 'sm' }: { o: Outcome; size?: 'sm' | 'md' }) {
+  const box = size === 'sm' ? 'w-5 h-5 text-[10px]' : 'w-7 h-7 text-xs';
+  return (
+    <span className={`${box} rounded-full font-black flex items-center justify-center flex-shrink-0 ${OUTCOME_COLORS[o]}`}>
+      {o}
+    </span>
+  );
+}
+
+export function FormDots({ form }: { form: Outcome[] }) {
   if (!form.length) return <span className="text-[11px] text-slate-500">Sin partidos</span>;
   return (
     <span className="inline-flex gap-1" title="Últimos 5 partidos (más reciente a la izquierda)">
       {form.map((f, i) => (
-        <span
-          key={i}
-          className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center ${
-            f === 'G' ? 'bg-emerald-500 text-slate-950' : f === 'E' ? 'bg-amber-400 text-slate-950' : 'bg-rose-500 text-white'
-          }`}
-        >
-          {f}
-        </span>
+        <OutcomeDot key={i} o={f} />
       ))}
     </span>
   );

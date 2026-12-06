@@ -1,8 +1,8 @@
 import React from 'react';
 import type { Match, Team } from '../lib/espn';
-import type { Profile } from '../lib/stats';
+import { outcome, type Profile } from '../lib/stats';
 import { fmtDate } from '../lib/format';
-import { FormDots, NoData } from './ui';
+import { FormDots, NoData, OutcomeDot } from './ui';
 
 export default function History({ teams }: { teams: { team: Team; profile: Profile; tag: string }[] }) {
   return (
@@ -36,7 +36,6 @@ export default function History({ teams }: { teams: { team: Team; profile: Profi
 }
 
 function Row({ m, team }: { m: Match; team: Team }) {
-  const outcome = (m.myGoals ?? 0) > (m.rivGoals ?? 0) ? 'G' : m.myGoals === m.rivGoals ? 'E' : 'P';
   const homeName = m.isHome ? team.name : m.opponent;
   const awayName = m.isHome ? m.opponent : team.name;
   const hg = m.isHome ? m.myGoals : m.rivGoals;
@@ -65,13 +64,7 @@ function Row({ m, team }: { m: Match; team: Team }) {
           </div>
         )}
       </div>
-      <span
-        className={`w-7 h-7 rounded-full text-xs font-black flex items-center justify-center flex-shrink-0 ${
-          outcome === 'G' ? 'bg-emerald-500 text-slate-950' : outcome === 'E' ? 'bg-amber-400 text-slate-950' : 'bg-rose-500 text-white'
-        }`}
-      >
-        {outcome}
-      </span>
+      <OutcomeDot o={outcome(m)} size="md" />
     </div>
   );
 }

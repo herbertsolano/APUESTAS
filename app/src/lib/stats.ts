@@ -32,7 +32,7 @@ export interface Profile {
   detailHome: DetailStats;
   detailAway: DetailStats;
   detailAll: DetailStats;
-  form: ('G' | 'E' | 'P')[]; // últimos 5, más reciente primero
+  form: Outcome[]; // últimos 5, más reciente primero
 }
 
 export const DEFAULT_LEAGUE_GOALS = 1.35; // goles por equipo y partido si no se conoce la liga
@@ -75,11 +75,14 @@ function detail(list: Match[]): DetailStats {
   };
 }
 
+export type Outcome = 'G' | 'E' | 'P';
+
+export const outcome = (m: Match): Outcome =>
+  (m.myGoals ?? 0) > (m.rivGoals ?? 0) ? 'G' : m.myGoals === m.rivGoals ? 'E' : 'P';
+
 export function buildProfile(data: TeamData): Profile {
   // Goles: resultados de la temporada actual (máx. 20 últimos partidos)
   const recent = data.results.slice(0, 20);
-  const outcome = (m: Match): 'G' | 'E' | 'P' =>
-    (m.myGoals ?? 0) > (m.rivGoals ?? 0) ? 'G' : m.myGoals === m.rivGoals ? 'E' : 'P';
   return {
     data,
     home: side(recent.filter((m) => m.isHome)),
