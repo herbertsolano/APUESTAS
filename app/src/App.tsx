@@ -226,7 +226,7 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-black tracking-tight text-white">Radar de Partidos</h1>
-              <p className="text-[11px] text-slate-400">Datos reales de ESPN · 14 ligas, Champions y Europa League</p>
+              <p className="text-[11px] text-slate-400">Datos reales de ESPN · 14 ligas y copas de la UEFA y la AFC</p>
             </div>
           </div>
           <div className="flex items-center gap-2">

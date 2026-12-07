@@ -21,7 +21,9 @@ export const LEAGUES = [
 ];
 export const CUPS = [
   { slug: 'uefa.champions', name: 'Champions League' },
-  { slug: 'uefa.europa', name: 'Europa League' }
+  { slug: 'uefa.europa', name: 'Europa League' },
+  { slug: 'afc.champions', name: 'AFC Champions League Elite' },
+  { slug: 'afc.cup', name: 'AFC Champions League Two' }
 ];
 
 export interface Team {
@@ -112,7 +114,7 @@ function writeCache(key: string, value: unknown) {
 // ---------------------------------------------------------------------------
 // Índice de equipos (a partir de las clasificaciones, que son fiables desde el navegador)
 // ---------------------------------------------------------------------------
-const INDEX_KEY = 'radar_espn_index_v3';
+const INDEX_KEY = 'radar_espn_index_v4';
 let indexPromise: Promise<Team[]> | null = null;
 
 function statValue(entry: any, name: string): number | null {
