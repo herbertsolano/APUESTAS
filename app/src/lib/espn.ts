@@ -17,7 +17,16 @@ export const LEAGUES = [
   { slug: 'bra.1', name: 'Brasileirão' },
   { slug: 'mex.1', name: 'Liga MX' },
   { slug: 'usa.1', name: 'MLS' },
-  { slug: 'crc.1', name: 'Primera División CR' }
+  { slug: 'crc.1', name: 'Primera División CR' },
+  { slug: 'ksa.1', name: 'Saudi Pro League' },
+  { slug: 'jpn.1', name: 'J1 League' },
+  { slug: 'chn.1', name: 'Superliga China' },
+  { slug: 'aus.1', name: 'A-League' },
+  { slug: 'tha.1', name: 'Thai League 1' },
+  { slug: 'ind.1', name: 'Indian Super League' },
+  { slug: 'mys.1', name: 'Superliga Malasia' },
+  { slug: 'idn.1', name: 'Superliga Indonesia' },
+  { slug: 'sgp.1', name: 'Premier League Singapur' }
 ];
 export const CUPS = [
   { slug: 'uefa.champions', name: 'Champions League' },
@@ -114,7 +123,7 @@ function writeCache(key: string, value: unknown) {
 // ---------------------------------------------------------------------------
 // Índice de equipos (a partir de las clasificaciones, que son fiables desde el navegador)
 // ---------------------------------------------------------------------------
-const INDEX_KEY = 'radar_espn_index_v4';
+const INDEX_KEY = 'radar_espn_index_v5';
 let indexPromise: Promise<Team[]> | null = null;
 
 function statValue(entry: any, name: string): number | null {

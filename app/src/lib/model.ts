@@ -102,7 +102,16 @@ const LEAGUE_QUALITY: Record<string, number> = {
   'arg.1': 0.74,
   'mex.1': 0.68,
   'usa.1': 0.66,
-  'crc.1': 0.5
+  'crc.1': 0.5,
+  'ksa.1': 0.72,
+  'jpn.1': 0.7,
+  'chn.1': 0.6,
+  'aus.1': 0.6,
+  'tha.1': 0.55,
+  'ind.1': 0.45,
+  'mys.1': 0.48,
+  'idn.1': 0.45,
+  'sgp.1': 0.4
 };
 const DEFAULT_QUALITY = 0.7;
 

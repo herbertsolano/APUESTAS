@@ -62,6 +62,11 @@ export function applyAlias(query: string): string {
 }
 
 // Busca un texto (nombre, abreviatura) en una lista de equipos; mejor coincidencia primero
+// Esqueleto de consonantes: iguala variantes de transliteración (Qadisiya ~ Qadsiah, Itihad ~ Ittihad)
+function skeleton(str: string): string {
+  return normalizeName(str).replace(/[aeiouyh]/g, '').replace(/(.)\1+/g, '$1');
+}
+
 export function searchTeams<T extends { name: string; short?: string; league?: string }>(
   list: T[],
   query: string,
@@ -71,6 +76,7 @@ export function searchTeams<T extends { name: string; short?: string; league?: s
   if (!q) return [];
   const nq = normalizeName(q);
   const sq = strip(q);
+  const kq = skeleton(q);
   const scored: { t: T; score: number }[] = [];
   for (const t of list) {
     const nn = normalizeName(t.name);
@@ -80,6 +86,7 @@ export function searchTeams<T extends { name: string; short?: string; league?: s
     else if (nn.startsWith(nq)) score = 70;
     else if (nq.length >= 3 && nn.includes(nq)) score = 50;
     else if (t.short && strip(t.short) === sq) score = 60;
+    else if (kq.length >= 3 && skeleton(t.name).includes(kq)) score = 30;
     if (score > 0) scored.push({ t, score });
   }
   return scored
